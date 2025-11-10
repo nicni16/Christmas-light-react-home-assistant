@@ -1,206 +1,213 @@
-// Fix: Implementing the LiveView component as it was missing.
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import PowerButton from '../components/PowerButton';
 import ControlCard from '../components/ControlCard';
+import PowerButton from '../components/PowerButton';
 import Slider from '../components/Slider';
 import ColorPicker from '../components/ColorPicker';
 import PatternSelector from '../components/PatternSelector';
 import EffectButton from '../components/EffectButton';
-import SettingsModal from '../components/SettingsModal';
-import { SunIcon, ZapIcon, SmokeIcon } from '../components/Icons';
-import { LightState, Pattern, CustomLedPattern, PATTERNS } from '../types';
+import { LightState, CustomLedPattern, DmxEffect, PATTERNS, Pattern } from '../types';
 import * as lightService from '../services/lightService';
-import { triggerDmxEffect } from '../services/dmxService';
-import useToast from '../components/Toast';
+import * as dmxService from '../services/dmxService';
+import { PRESET_COLORS } from '../constants/colors';
 
-const WLED_PATTERNS: Record<Pattern, number> = {
-  solid: 0,
-  fade: 4,
-  strobe: 1,
-  rainbow: 9,
-  twinkle: 5,
+// WLED effect IDs. A subset for demo purposes.
+// Full list: https://kno.wled.ge/features/effects/
+const WLED_PATTERNS: { [key in Pattern]: number } = {
+    'solid': 0,
+    'fade': 3,
+    'strobe': 5,
+    'rainbow': 9,
+    'twinkle': 15,
 };
 
-const DMX_EFFECTS = [
-  { id: 'strobe', label: 'Strobe', channel: 1, duration: 1000, icon: <ZapIcon className="w-8 h-8"/> },
-  { id: 'smoke', label: 'Smoke', channel: 2, duration: 3000, icon: <SmokeIcon className="w-8 h-8"/> },
+const DMX_EFFECTS: DmxEffect[] = [
+    { id: 'strobe', label: 'Strobe', channel: 1, duration: 1000 },
+    { id: 'smoke', label: 'Smoke', channel: 5, duration: 3000 },
+    { id: 'warm-glow', label: 'Warm Glow', channel: 8, duration: 5000 },
 ];
 
-const LiveView: React.FC = () => {
-  const [lightState, setLightState] = useState<LightState>({
-    isOn: false,
-    brightness: 80,
-    color: '#c8102e',
-    pattern: 'solid',
-  });
-  const [isLoading, setIsLoading] = useState<Record<string, boolean>>({});
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [espIp, setEspIp] = useState<string | null>(localStorage.getItem('espIp'));
-  const [dmxIp, setDmxIp] = useState<string | null>(localStorage.getItem('dmxIp'));
-  const { Toast, showToast } = useToast();
-  const [customPatterns, setCustomPatterns] = useState<CustomLedPattern[]>([]);
-  const animationIntervalRef = useRef<NodeJS.Timeout | null>(null);
+interface LiveViewProps {
+  wledIp: string;
+  dmxIp: string;
+  showToast: (message: string, type?: 'success' | 'error' | 'info') => void;
+}
 
-  useEffect(() => {
-    const savedPatterns = localStorage.getItem('customPatterns');
-    if (savedPatterns) {
-      setCustomPatterns(JSON.parse(savedPatterns));
-    }
-  }, []);
+const LiveView: React.FC<LiveViewProps> = ({ wledIp, dmxIp, showToast }) => {
+    const [lightState, setLightState] = useState<LightState>({
+        isOn: false,
+        brightness: 50,
+        color: PRESET_COLORS[0],
+        pattern: 'solid',
+    });
+    const [customPatterns, setCustomPatterns] = useState<CustomLedPattern[]>([]);
+    const [isLoading, setIsLoading] = useState<{ [key: string]: boolean }>({});
+    const debounceTimer = useRef<number | null>(null);
+    const customPatternInterval = useRef<number | null>(null);
 
-  const stopCustomAnimation = () => {
-    if (animationIntervalRef.current) {
-      clearInterval(animationIntervalRef.current);
-      animationIntervalRef.current = null;
-    }
-  };
+    useEffect(() => {
+        const savedPatterns = localStorage.getItem('customPatterns');
+        if (savedPatterns) {
+            setCustomPatterns(JSON.parse(savedPatterns));
+        }
+    }, []);
 
-  const handleApiCall = useCallback(async <T extends any[]>(
-    id: string,
-    apiCall: (...args: T) => Promise<void>,
-    ...args: T
-  ) => {
-    setIsLoading(prev => ({ ...prev, [id]: true }));
-    try {
-      await apiCall(...args);
-    } catch (error) {
-      console.error(`Error with ${id}:`, error);
-      const errorMessage = error instanceof Error ? error.message : 'An unknown error occurred.';
-      showToast(`Error: ${errorMessage}`, 'error');
-      if (!localStorage.getItem('espIp')) {
-        setIsSettingsOpen(true);
-      }
-    } finally {
-      setIsLoading(prev => ({ ...prev, [id]: false }));
-    }
-  }, [showToast]);
-  
-  useEffect(() => {
-    if (!espIp) {
-      setIsSettingsOpen(true);
-    }
-  }, [espIp]);
-  
-  const updateLightState = <K extends keyof LightState>(key: K, value: LightState[K]) => {
-    setLightState(prev => ({ ...prev, [key]: value }));
-  };
+    const stopCustomPattern = useCallback(() => {
+        if (customPatternInterval.current) {
+            clearTimeout(customPatternInterval.current);
+            customPatternInterval.current = null;
+        }
+    }, []);
 
-  const handlePowerChange = (isOn: boolean) => {
-    if (!espIp) return;
-    stopCustomAnimation();
-    updateLightState('isOn', isOn);
-    handleApiCall('power', lightService.setPower, espIp, isOn);
-  };
+    const playCustomPattern = useCallback((pattern: CustomLedPattern) => {
+        stopCustomPattern();
+        if (!wledIp) return;
 
-  const handleBrightnessChange = (brightness: number) => {
-    if (!espIp) return;
-    updateLightState('brightness', brightness);
-    handleApiCall('brightness', lightService.setBrightness, espIp, brightness);
-  };
-
-  const handleColorChange = (color: string) => {
-    if (!espIp) return;
-    stopCustomAnimation();
-    updateLightState('pattern', 'solid'); // Switch to solid when a color is picked
-    updateLightState('color', color);
-    handleApiCall('color', lightService.setColor, espIp, color);
-  };
-
-  const handlePatternChange = (patternId: Pattern | string) => {
-    if (!espIp) return;
-    stopCustomAnimation();
-    updateLightState('pattern', patternId);
-
-    const isBuiltIn = PATTERNS.includes(patternId as Pattern);
-
-    if (isBuiltIn) {
-      handleApiCall('pattern', lightService.setPattern, espIp, WLED_PATTERNS[patternId as Pattern]);
-    } else {
-      // It's a custom pattern
-      const customPattern = customPatterns.find(p => p.id === patternId);
-      if (customPattern && customPattern.frames.length > 0) {
         let frameIndex = 0;
         const playNextFrame = () => {
-          if (!animationIntervalRef.current) return; // Stop if animation was cancelled
-          const frame = customPattern.frames[frameIndex];
-          lightService.playCustomPatternFrame(espIp, frame).catch(console.error);
-          frameIndex = (frameIndex + 1) % customPattern.frames.length;
-          // Schedule the next frame
-          animationIntervalRef.current = setTimeout(playNextFrame, frame.duration);
+            if (pattern.frames.length === 0) {
+                stopCustomPattern();
+                return;
+            }
+            const frame = pattern.frames[frameIndex];
+            lightService.playCustomPatternFrame(wledIp, frame).catch(err => {
+                showToast(`Error playing pattern: ${err.message}`, 'error');
+                stopCustomPattern();
+            });
+            frameIndex = (frameIndex + 1) % pattern.frames.length;
+            
+            customPatternInterval.current = window.setTimeout(playNextFrame, frame.duration);
         };
-        // Use setTimeout for first frame to allow interval to be set
-        animationIntervalRef.current = setTimeout(playNextFrame, 0);
-      }
-    }
-  };
+        playNextFrame();
 
+    }, [wledIp, showToast, stopCustomPattern]);
 
-  const handleDmxEffect = (channel: number, duration: number) => {
-    if (!dmxIp) return;
-    handleApiCall(`dmx-${channel}`, triggerDmxEffect, dmxIp, channel, duration);
-  };
+    const sendCommand = async (commandName: string, commandFn: () => Promise<void>) => {
+        if (!wledIp) {
+            showToast('WLED IP address is not set. Please check settings.', 'error');
+            return;
+        }
+        setIsLoading(prev => ({ ...prev, [commandName]: true }));
+        try {
+            await commandFn();
+        } catch (error) {
+            const message = error instanceof Error ? error.message : 'An unknown error occurred';
+            showToast(`Error: ${message}`, 'error');
+        } finally {
+            setIsLoading(prev => ({ ...prev, [commandName]: false }));
+        }
+    };
 
-  const handleSaveSettings = (newEspIp: string, newDmxIp: string) => {
-    localStorage.setItem('espIp', newEspIp);
-    localStorage.setItem('dmxIp', newDmxIp);
-    setEspIp(newEspIp);
-    setDmxIp(newDmxIp);
-    setIsSettingsOpen(false);
-    showToast('Settings saved successfully!', 'success');
-  };
+    const handleSetPower = async (isOn: boolean) => {
+        stopCustomPattern();
+        await sendCommand('power', () => lightService.setPower(wledIp, isOn));
+        setLightState(prev => ({ ...prev, isOn }));
+    };
 
-  return (
-    <>
-      <Toast />
-      <SettingsModal 
-        isOpen={isSettingsOpen} 
-        onClose={() => setIsSettingsOpen(false)} 
-        onSave={handleSaveSettings}
-        currentEspIp={espIp}
-        currentDmxIp={dmxIp}
-      />
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="flex flex-col items-center justify-center space-y-4">
-          <PowerButton 
-            isOn={lightState.isOn} 
-            onChange={handlePowerChange} 
-            isLoading={!!isLoading['power']} 
-          />
-           <div className="grid grid-cols-2 gap-4">
-              {DMX_EFFECTS.map(effect => (
-                  <EffectButton 
-                      key={effect.id}
-                      label={effect.label}
-                      icon={effect.icon}
-                      onClick={() => handleDmxEffect(effect.channel, effect.duration)}
-                      isLoading={!!isLoading[`dmx-${effect.channel}`]}
-                      disabled={!dmxIp || isLoading[`dmx-${effect.channel}`]}
-                  />
-              ))}
-           </div>
-        </div>
-        <div className="space-y-6">
-          <ControlCard title="Brightness">
-            <div className="flex items-center gap-4">
-              <SunIcon className="w-6 h-6 text-gray-400" />
-              <Slider value={lightState.brightness} onChange={handleBrightnessChange} disabled={!lightState.isOn || !!isLoading['brightness']} />
+    const handleSetBrightness = (value: number) => {
+        setLightState(prev => ({ ...prev, brightness: value }));
+        if (debounceTimer.current) clearTimeout(debounceTimer.current);
+        debounceTimer.current = window.setTimeout(() => {
+            sendCommand('brightness', () => lightService.setBrightness(wledIp, value));
+        }, 200);
+    };
+
+    const handleSetColor = async (color: string) => {
+        stopCustomPattern();
+        setLightState(prev => ({ ...prev, color, pattern: 'solid' }));
+        await sendCommand('color', async () => {
+            await lightService.setPattern(wledIp, WLED_PATTERNS['solid']);
+            await lightService.setColor(wledIp, color);
+        });
+    };
+    
+    const handleSetPattern = async (pattern: Pattern | string) => {
+        stopCustomPattern();
+        setLightState(prev => ({ ...prev, pattern }));
+
+        const isBuiltIn = PATTERNS.includes(pattern as Pattern);
+        if (isBuiltIn) {
+            const patternId = WLED_PATTERNS[pattern as Pattern];
+            await sendCommand('pattern', () => lightService.setPattern(wledIp, patternId));
+        } else {
+            const customPattern = customPatterns.find(p => p.id === pattern);
+            if (customPattern) {
+                playCustomPattern(customPattern);
+            }
+        }
+    };
+
+    const handleTriggerDmx = async (effectId: string) => {
+        if (!dmxIp) {
+            showToast('DMX Gateway IP is not set. Please check settings.', 'error');
+            return;
+        }
+        const effect = DMX_EFFECTS.find(e => e.id === effectId);
+        if (!effect) return;
+
+        setIsLoading(prev => ({ ...prev, [effectId]: true }));
+        try {
+            await dmxService.triggerDmxEffect(dmxIp, effect.channel, effect.duration);
+        } catch (error) {
+            const message = error instanceof Error ? error.message : 'An unknown error occurred';
+            showToast(`DMX Error: ${message}`, 'error');
+        } finally {
+            setIsLoading(prev => ({ ...prev, [effectId]: false }));
+        }
+    };
+
+    const isLightDisabled = !lightState.isOn || isLoading['power'];
+
+    return (
+        <div className="space-y-6 animate-fade-in">
+            <div className="flex justify-center">
+                <PowerButton 
+                    isOn={lightState.isOn}
+                    onChange={handleSetPower}
+                    isLoading={isLoading['power']}
+                />
             </div>
-          </ControlCard>
-          <ControlCard title="Color">
-            <ColorPicker selectedColor={lightState.color} onChange={handleColorChange} disabled={!lightState.isOn || !!isLoading['color']} />
-          </ControlCard>
-          <ControlCard title="Pattern">
-            <PatternSelector 
-              selectedPattern={lightState.pattern} 
-              onChange={handlePatternChange} 
-              disabled={!lightState.isOn || !!isLoading['pattern']} 
-              customPatterns={customPatterns}
-            />
-          </ControlCard>
+
+            <ControlCard title="Brightness">
+                <Slider 
+                    value={lightState.brightness}
+                    onChange={handleSetBrightness}
+                    disabled={isLightDisabled}
+                />
+            </ControlCard>
+
+            <ControlCard title="Color">
+                <ColorPicker 
+                    selectedColor={lightState.color}
+                    onChange={handleSetColor}
+                    disabled={isLightDisabled}
+                />
+            </ControlCard>
+            
+            <ControlCard title="Patterns">
+                <PatternSelector 
+                    selectedPattern={lightState.pattern}
+                    onChange={handleSetPattern}
+                    disabled={isLightDisabled}
+                    customPatterns={customPatterns}
+                />
+            </ControlCard>
+
+            {dmxIp && (
+                <ControlCard title="DMX Effects">
+                    <div className="flex flex-wrap gap-4 justify-center sm:justify-start">
+                        {DMX_EFFECTS.map(effect => (
+                           <EffectButton 
+                                key={effect.id}
+                                effect={effect}
+                                onClick={() => handleTriggerDmx(effect.id)}
+                                isLoading={isLoading[effect.id]}
+                           />
+                        ))}
+                    </div>
+                </ControlCard>
+            )}
         </div>
-      </div>
-    </>
-  );
+    );
 };
 
 export default LiveView;

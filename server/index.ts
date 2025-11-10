@@ -1,141 +1,108 @@
-// Fix: Changed import to use the express namespace, preventing type conflicts with global DOM types.
-// FIX: Import `Request`, `Response`, and `Express` types directly from express to resolve type conflicts.
-import express, { Request, Response, Express } from 'express';
-import http from 'http';
-import { WebSocketServer, WebSocket } from 'ws';
-import path from 'path';
-import cors from 'cors';
-import { fileURLToPath } from 'url';
-import dotenv from 'dotenv';
+import express from 'express';
+// FIX: Correctly import GoogleGenAI and Type from @google/genai
 import { GoogleGenAI, Type } from '@google/genai';
+import dotenv from 'dotenv';
 
-// Load environment variables from .env file
 dotenv.config();
 
-// Define __dirname for ES modules as it's not available by default.
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-// Fix: Use express.Express type to avoid ambiguity.
-// FIX: Use the imported `Express` type.
-const app: Express = express();
-const server = http.createServer(app);
-const wss = new WebSocketServer({ server });
+const app = express();
+app.use(express.json());
 
 const PORT = process.env.PORT || 3001;
 
-// Middleware
-app.use(cors());
-app.use(express.json());
+// Validate API Key
+if (!process.env.API_KEY) {
+  throw new Error("API_KEY environment variable not set. Please create a .env file with API_KEY.");
+}
 
-// Serve static files from the React app
-// Fix: Correct path to vite build output directory
-const clientBuildPath = path.join(__dirname, '../dist');
-// Fix: The original code was correct, but type resolution issues can cause errors on this line. The import change should resolve this.
-app.use('/', express.static(clientBuildPath));
+// FIX: Initialize GoogleGenAI with an object containing the apiKey
+const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
 
-// WebSocket connection handling
-wss.on('connection', (ws: WebSocket) => {
-  console.log('Client connected via WebSocket');
-  ws.on('close', () => {
-    console.log('Client disconnected');
-  });
-  ws.on('error', (error) => {
-    console.error('WebSocket Error:', error);
-  });
-});
-
-// API endpoint for Home Assistant triggers
-// Fix: Using namespaced express.Request and express.Response types to prevent conflicts with DOM types.
-// FIX: Use imported `Request` and `Response` types.
-app.post('/api/trigger', (req: Request, res: Response) => {
-  const { triggerId } = req.body;
-  if (!triggerId) {
-    return res.status(400).json({ error: 'triggerId is required' });
-  }
-
-  console.log(`Received trigger: ${triggerId}`);
-
-  // Broadcast the trigger to all connected clients
-  wss.clients.forEach((client) => {
-    if (client.readyState === WebSocket.OPEN) {
-      client.send(JSON.stringify({ type: 'trigger', payload: { triggerId } }));
-    }
-  });
-
-  res.status(200).json({ message: 'Trigger received and broadcasted' });
-});
-
-// New AI Pattern Generation Endpoint
-// Fix: Using namespaced express.Request and express.Response types to prevent conflicts with DOM types.
-// FIX: Use imported `Request` and `Response` types.
-app.post('/api/generate-pattern', async (req: Request, res: Response) => {
-  const { prompt, rows, cols } = req.body;
-  if (!prompt || !rows || !cols) {
-    return res.status(400).json({ error: 'prompt, rows, and cols are required' });
-  }
-  
-  const ledCount = rows * cols;
-
-  if (!process.env.API_KEY) {
-    return res.status(500).json({ error: 'API_KEY is not configured on the server.' });
-  }
-
-  try {
-    const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
-    
-    const responseSchema = {
-      type: Type.ARRAY,
-      items: {
-        type: Type.OBJECT,
-        properties: {
-          duration: {
+const ledFrameSchema = {
+    type: Type.OBJECT,
+    properties: {
+        duration: {
             type: Type.NUMBER,
-            description: 'The duration of this frame in milliseconds. Must be between 50 and 5000.',
-          },
-          colors: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.STRING,
-              description: 'A valid hex color string (e.g., "#RRGGBB").',
-            },
-            description: `An array of hex color strings. The length of this array must be exactly ${ledCount}.`,
-          },
+            description: 'The duration this frame should be displayed, in milliseconds (e.g., 100).',
         },
-        required: ['duration', 'colors'],
-      },
-    };
+        colors: {
+            type: Type.ARRAY,
+            description: 'An array of hex color strings for each LED.',
+            items: {
+                type: Type.STRING,
+                description: 'A hex color string, e.g., "#ff0000" for red.',
+            },
+        },
+    },
+    required: ['duration', 'colors'],
+};
 
-    const systemInstruction = `You are an expert animator for LED light strips. Your task is to generate a sequence of frames for a WLED-compatible light matrix based on a user's description. The output must be a valid JSON array of frame objects that strictly adheres to the provided schema. Each frame object must have a 'duration' in milliseconds and a 'colors' array containing hex color strings for each LED. The length of the 'colors' array must exactly match the total number of LEDs (${ledCount}). Consider the 2D layout of ${rows} rows and ${cols} columns when creating animations like wipes, scrolls, or matrix effects. Keep animations short and creative, typically between 3 and 15 frames.`;
-    
-    const fullPrompt = `Create an animation for a matrix with ${rows} rows and ${cols} columns. The animation should be: "${prompt}".`;
+app.post('/api/generate-pattern', async (req, res) => {
+    const { prompt, rows, cols } = req.body;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
-      contents: fullPrompt,
-      config: {
-        systemInstruction,
-        responseMimeType: 'application/json',
-        responseSchema,
-      },
-    });
+    if (!prompt || !rows || !cols) {
+        return res.status(400).json({ error: 'Missing required parameters: prompt, rows, cols.' });
+    }
 
-    const jsonResponse = JSON.parse(response.text);
-    res.json(jsonResponse);
+    const ledCount = rows * cols;
+    if (ledCount <= 0 || ledCount > 1500) {
+        return res.status(400).json({ error: 'Invalid dimensions. Total LEDs must be between 1 and 1500.' });
+    }
 
-  } catch (error) {
-    console.error('AI generation failed:', error);
-    res.status(500).json({ error: 'Failed to generate pattern with AI.' });
-  }
+    const fullPrompt = `
+      You are an expert LED animation designer.
+      Create a sequence of frames for an LED animation on a ${rows}x${cols} grid (${ledCount} total LEDs).
+      The user wants an animation described as: "${prompt}".
+      
+      IMPORTANT RULES:
+      1.  You MUST return a valid JSON array of frame objects.
+      2.  Each frame object must have two properties: "duration" (number, in milliseconds) and "colors" (an array of strings).
+      3.  The "colors" array MUST contain exactly ${ledCount} strings.
+      4.  Each string in the "colors" array MUST be a valid 7-character hex color code (e.g., "#RRGGBB").
+      5.  The LEDs are arranged in row-major order. The first ${cols} colors are for the first row, the next ${cols} for the second, and so on.
+      6.  Create a smooth and visually appealing animation. A good animation has between 5 and 20 frames.
+    `;
+
+    try {
+        // FIX: Use ai.models.generateContent to generate content
+        const response = await ai.models.generateContent({
+            // FIX: Use a modern, recommended model like gemini-2.5-flash
+            model: 'gemini-2.5-flash',
+            contents: fullPrompt,
+            config: {
+                // FIX: Set responseMimeType to application/json for JSON output
+                responseMimeType: 'application/json',
+                // FIX: Provide a responseSchema to enforce the output structure
+                responseSchema: {
+                    type: Type.ARRAY,
+                    items: ledFrameSchema,
+                },
+            },
+        });
+
+        // FIX: Extract the generated text directly from the .text property of the response
+        const jsonText = response.text.trim();
+        
+        const frames = JSON.parse(jsonText);
+        if (!Array.isArray(frames)) {
+            throw new Error("Generated response is not a JSON array.");
+        }
+        
+        for(const frame of frames) {
+            if (frame.colors.length !== ledCount) {
+                 console.warn(`Gemini returned a frame with ${frame.colors.length} colors, expected ${ledCount}. This may cause rendering issues.`);
+            }
+        }
+
+        res.json(frames);
+
+    } catch (error) {
+        console.error('Error generating pattern with AI:', error);
+        const message = error instanceof Error ? error.message : 'An unknown error occurred';
+        res.status(500).json({ error: `Failed to generate AI pattern. ${message}` });
+    }
 });
 
-// All other GET requests not handled before will return our React app
-// Fix: Using namespaced express.Request and express.Response types to prevent conflicts with DOM types.
-// FIX: Use imported `Request` and `Response` types.
-app.get('*', (req: Request, res: Response) => {
-  res.sendFile(path.join(clientBuildPath, 'index.html'));
-});
-
-server.listen(PORT, () => {
-  console.log(`Server is listening on port ${PORT}`);
+app.listen(PORT, () => {
+    console.log(`Server is listening on port ${PORT}`);
 });
