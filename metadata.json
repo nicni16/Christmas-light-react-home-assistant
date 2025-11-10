@@ -1,0 +1,5 @@
+{
+  "name": "Christmas light controller",
+  "description": "A simple, modern interface to control your smart Christmas lights. Features include power control, color selection, dynamic patterns, brightness, and speed adjustments.",
+  "requestFramePermissions": []
+}

@@ -1,0 +1,61 @@
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Christmas Light Controller</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+      tailwind.config = {
+        theme: {
+          extend: {
+            colors: {
+              'christmas-red': '#c8102e',
+              'christmas-green': '#00703c',
+              'christmas-gold': '#ffb81c',
+              'snow-white': '#f0f4f7',
+              'night-dark': '#0f172a',
+              'night-light': '#1e293b',
+            },
+            boxShadow: {
+              'glow-red': '0 0 15px 5px rgba(200, 16, 46, 0.7)',
+              'glow-green': '0 0 15px 5px rgba(0, 112, 60, 0.7)',
+              'glow-blue': '0 0 15px 5px rgba(59, 130, 246, 0.7)',
+              'glow-gold': '0 0 15px 5px rgba(255, 184, 28, 0.7)',
+              'glow-white': '0 0 15px 5px rgba(240, 244, 247, 0.7)',
+              'glow-purple': '0 0 15px 5px rgba(168, 85, 247, 0.7)',
+              'glow-pink': '0 0 15px 5px rgba(236, 72, 153, 0.7)',
+            },
+          }
+        }
+      }
+    </script>
+  <script type="importmap">
+{
+  "imports": {
+    "react/": "https://aistudiocdn.com/react@^19.2.0/",
+    "react": "https://aistudiocdn.com/react@^19.2.0",
+    "react-dom/": "https://aistudiocdn.com/react-dom@^19.2.0/",
+    "@vitejs/plugin-react": "https://aistudiocdn.com/@vitejs/plugin-react@^5.1.0",
+    "vite": "https://aistudiocdn.com/vite@^7.2.2",
+    "tailwind-merge": "https://aistudiocdn.com/tailwind-merge@^3.4.0",
+    "path": "https://aistudiocdn.com/path@^0.12.7",
+    "cors": "https://aistudiocdn.com/cors@^2.8.5",
+    "http": "https://aistudiocdn.com/http@^0.0.1-security",
+    "url": "https://aistudiocdn.com/url@^0.11.4",
+    "express": "https://aistudiocdn.com/express@^5.1.0",
+    "ws": "https://aistudiocdn.com/ws@^8.18.3",
+    "react-dom": "https://aistudiocdn.com/react-dom@^19.2.0",
+    "@google/genai": "https://aistudiocdn.com/@google/genai@^1.29.0",
+    "dotenv": "https://aistudiocdn.com/dotenv@^17.2.3"
+  }
+}
+</script>
+</head>
+  <body class="bg-night-dark">
+    <div id="root"></div>
+    <script type="module" src="/index.tsx"></script>
+  </body>
+</html>
